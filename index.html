@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pretext Reflow Demo</title>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    ::selection { background: rgba(255, 107, 74, 0.3); }
+    body {
+      min-height: 100vh;
+      background: linear-gradient(180deg, #08080d, #0c0c16 50%, #08080d);
+      color: #b0b6c0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 56px 40px;
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 980px; width: 100%; }
+    .canvas-wrap {
+      position: relative;
+      margin: 0 auto;
+      max-width: 980px;
+      overflow: hidden;
+      cursor: default;
+    }
+    canvas { display: block; border-radius: 8px; }
+    .sprite {
+      position: fixed;
+      z-index: 100;
+      cursor: grab;
+      filter: drop-shadow(0 0 20px rgba(255, 107, 74, .3));
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .sprite:active { cursor: grabbing; }
+    .sprite svg { pointer-events: none; }
+    footer {
+      text-align: center;
+      color: #3b4150;
+      font-size: 11px;
+      padding-top: 24px;
+      margin-top: 44px;
+      border-top: 1px solid rgba(255, 255, 255, .04);
+      letter-spacing: .04em;
+    }
+    #loading {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ff6b4a;
+      font-family: sans-serif;
+      font-size: 16px;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">Loading Pretext...</div>
+
+  <div class="wrap" id="main" style="display:none">
+    <div class="canvas-wrap" id="canvasWrap">
+      <canvas id="cv"></canvas>
+    </div>
+    <footer>Pretext Reflow Demo · Drag the sprite to see text reflow in real-time</footer>
+  </div>
+
+  <div class="sprite" id="sprite"></div>
+
+  <script type="module">
+    import { prepareWithSegments, layoutNextLine } from 'https://esm.sh/@chenglou/pretext'
+
+    // ─── CONFIG: customize these ──────────────────────────────────────
+    const CONFIG = {
+      // Sprite: replace innerHTML with any SVG or <img>
+      spriteSize: 110,
+      spriteHTML: `
+        <svg viewBox="0 0 120 120" width="100%" height="100%" fill="none">
+          <defs>
+            <linearGradient id="lg" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#ff6b4a" />
+              <stop offset="100%" stop-color="#e83e2e" />
+            </linearGradient>
+            <radialGradient id="rg" cx="50%" cy="50%" r="60%">
+              <stop offset="0%" stop-color="#ff6b4a" stop-opacity=".15" />
+              <stop offset="100%" stop-color="#ff6b4a" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <circle cx="60" cy="60" r="70" fill="url(#rg)" />
+          <path d="M60 10 C30 10 15 35 15 55 C15 75 30 95 45 100 L45 110 L55 110 L55 100 C55 100 60 102 65 100 L65 110 L75 110 L75 100 C90 95 105 75 105 55 C105 35 90 10 60 10Z" fill="url(#lg)" />
+          <path d="M20 45 C5 40 0 50 5 60 C10 70 20 65 25 55 C28 48 25 45 20 45Z" fill="url(#lg)" />
+          <path d="M100 45 C115 40 120 50 115 60 C110 70 100 65 95 55 C92 48 95 45 100 45Z" fill="url(#lg)" />
+          <path d="M45 15 Q35 5 30 8" stroke="#ff8a6a" stroke-width="2" stroke-linecap="round" />
+          <path d="M75 15 Q85 5 90 8" stroke="#ff8a6a" stroke-width="2" stroke-linecap="round" />
+          <ellipse cx="45" cy="35" rx="6" ry="6" fill="#050810" />
+          <ellipse cx="75" cy="35" rx="6" ry="6" fill="#050810" />
+          <circle cx="46" cy="34" r="2" fill="#00e5cc" />
+          <circle cx="76" cy="34" r="2" fill="#00e5cc" />
+        </svg>`,
+
+      // Text content: array of { text, title }
+      // title is rendered bold at the start of each paragraph (set "" for no title)
+      paragraphs: [
+        { text: 'Dokobot 是下一代 AI 网页采集器。只需用自然语言描述需求，就能自动规划提取方案，从任意网站输出 CSV、JSON 或 Markdown——无需 API，无需集成，三步搞定。', title: 'Dokobot' },
+        { text: '全站兼容，无一遗漏。登录墙、SPA、反爬检测——浏览器能打开的，Dokobot 就能读取。复用真实登录态，完整 JS 渲染，天然绕过反爬机制。', title: '全站兼容，无一遗漏。' },
+        { text: '始终在线，即时读取。浏览器与服务端保持长连接，无冷启动、无等待。页面已渲染完成，提取零延迟。屏幕关闭也能随时响应。', title: '始终在线，即时读取。' },
+        { text: '安全、可审计、可管控。扩展只读运行，不碰脚本、Cookie 和表单。完整操作审计，工具级权限控制，全程加密通信，数据不经任何第三方。', title: '安全、可审计、可管控。' },
+        { text: '省 99% Token。将原始 HTML 转为干净 Markdown，去除标签、样式和脚本。实测：24,000 → 500 tokens，成本降低两个数量级。', title: '省 99% Token。' },
+        { text: 'MCP 工具生态。29 个浏览器控制工具开箱即用，兼容 Claude、Cursor 等任何支持 MCP 的 AI Agent，无需额外配置。', title: 'MCP 工具生态。' },
+        { text: 'Dokobot 让 AI Agent 真正拥有了「眼睛」，看懂互联网上的任何一个页面。从全站兼容到极致省 Token，它是连接 AI 与真实网页世界的桥梁。', title: '' },
+      ],
+
+      // Layout
+      columns: 3,
+      columnGap: 40,
+      lineHeight: 28,
+      paragraphGap: 16,
+      canvasHeight: 520,
+      spriteMargin: 10,
+
+      // Typography
+      fontSize: 14.5,
+      fontFamily: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+
+      // Colors
+      titleColor: '#e2e8f0',
+      firstTitleColor: '#4ade80',
+      textColor: '#9ca3af',
+      lastParaColor: '#6b7280',
+    }
+    // ─── END CONFIG ───────────────────────────────────────────────────
+
+    const FONT = `${CONFIG.fontSize}px ${CONFIG.fontFamily}`
+    const FONT_BOLD = `600 ${CONFIG.fontSize}px ${CONFIG.fontFamily}`
+    const TEXT_Y_OFF = (CONFIG.lineHeight - CONFIG.fontSize) / 2
+    const S = CONFIG.spriteSize
+
+    const loading = document.getElementById('loading')
+    const main = document.getElementById('main')
+    const canvasWrap = document.getElementById('canvasWrap')
+    const cv = document.getElementById('cv')
+    const sprite = document.getElementById('sprite')
+
+    sprite.innerHTML = CONFIG.spriteHTML
+    sprite.style.width = S + 'px'
+    sprite.style.height = S + 'px'
+
+    await document.fonts.ready
+    const preps = CONFIG.paragraphs.map(p => prepareWithSegments(p.text, FONT))
+
+    loading.style.display = 'none'
+    main.style.display = ''
+
+    let cvW = canvasWrap.offsetWidth
+    window.addEventListener('resize', () => { cvW = canvasWrap.offsetWidth; draw() })
+
+    // pos stores canvas-relative coordinates
+    const cvRect = () => canvasWrap.getBoundingClientRect()
+    const initColW = (cvW - CONFIG.columnGap * (CONFIG.columns - 1)) / CONFIG.columns
+    const pos = {
+      x: initColW / 2 - S / 2,
+      y: CONFIG.canvasHeight / 2 - S / 2,
+    }
+
+    // ─── Drag ─────────────────────────────────────────────────────────
+    let dragging = false
+    let dragOff = { x: 0, y: 0 }
+
+    sprite.addEventListener('pointerdown', e => {
+      dragging = true
+      sprite.setPointerCapture(e.pointerId)
+      const r = cvRect()
+      dragOff.x = e.clientX - (pos.x + r.left)
+      dragOff.y = e.clientY - (pos.y + r.top)
+    })
+
+    window.addEventListener('pointermove', e => {
+      if (!dragging) return
+      const r = cvRect()
+      pos.x = e.clientX - dragOff.x - r.left
+      pos.y = e.clientY - dragOff.y - r.top
+      draw()
+    })
+
+    window.addEventListener('pointerup', () => { dragging = false })
+
+    // ─── Draw ─────────────────────────────────────────────────────────
+    function draw() {
+      const dpr = window.devicePixelRatio || 1
+      const colW = (cvW - CONFIG.columnGap * (CONFIG.columns - 1)) / CONFIG.columns
+      const margin = CONFIG.spriteMargin
+      const CH = CONFIG.canvasHeight
+      const LH = CONFIG.lineHeight
+
+      // pos is already canvas-relative
+      const sL = pos.x, sR = pos.x + S, sT = pos.y, sB = pos.y + S
+
+      const lines = []
+      let colIdx = 0, y = 0
+
+      for (let pi = 0; pi < CONFIG.paragraphs.length; pi++) {
+        let cursor = { segmentIndex: 0, graphemeIndex: 0 }
+        let firstLine = true
+
+        for (;;) {
+          if (y + LH > CH) { colIdx++; y = 0; if (colIdx >= CONFIG.columns) break }
+
+          const colX = colIdx * (colW + CONFIG.columnGap)
+          const colRight = colX + colW
+          let w = colW, offX = 0
+
+          if (y + LH > sT && y < sB && sR + margin > colX && sL - margin < colRight) {
+            const dL = sL - colX
+            const dR = sR - colX
+            const spL = Math.max(0, dL - margin)
+            const spR = Math.max(0, colW - dR - margin)
+
+            if (spL < 20 && spR < 20) { y += LH; continue }
+            if (spR >= spL) { w = Math.max(40, spR); offX = Math.max(0, dR + margin) }
+            else { w = Math.max(40, spL) }
+          }
+
+          const line = layoutNextLine(preps[pi], cursor, w)
+          if (!line) break
+
+          lines.push({ text: line.text, x: colX + offX, y, paraIdx: pi, isFirst: firstLine })
+          cursor = line.end
+          y += LH
+          firstLine = false
+        }
+        if (colIdx >= CONFIG.columns) break
+        y += CONFIG.paragraphGap
+      }
+
+      cv.width = cvW * dpr
+      cv.height = CH * dpr
+      cv.style.width = cvW + 'px'
+      cv.style.height = CH + 'px'
+      const ctx = cv.getContext('2d')
+      ctx.scale(dpr, dpr)
+      ctx.clearRect(0, 0, cvW, CH)
+      ctx.textBaseline = 'top'
+
+      for (const ln of lines) {
+        const ly = ln.y + TEXT_Y_OFF
+        const title = CONFIG.paragraphs[ln.paraIdx].title
+
+        if (ln.isFirst && title && ln.text.startsWith(title)) {
+          ctx.font = FONT_BOLD
+          ctx.fillStyle = ln.paraIdx === 0 ? CONFIG.firstTitleColor : CONFIG.titleColor
+          ctx.fillText(title, ln.x, ly)
+          const tw = ctx.measureText(title).width
+          ctx.font = FONT
+          ctx.fillStyle = CONFIG.textColor
+          ctx.fillText(ln.text.slice(title.length), ln.x + tw, ly)
+        } else {
+          ctx.font = FONT
+          ctx.fillStyle = ln.paraIdx === CONFIG.paragraphs.length - 1 ? CONFIG.lastParaColor : CONFIG.textColor
+          ctx.fillText(ln.text, ln.x, ly)
+        }
+      }
+
+      // Convert canvas-relative to viewport for fixed positioning
+      const r = cvRect()
+      sprite.style.left = (pos.x + r.left) + 'px'
+      sprite.style.top = (pos.y + r.top) + 'px'
+    }
+
+    draw()
+  </script>
+</body>
+</html>
